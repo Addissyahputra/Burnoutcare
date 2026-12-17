@@ -5,10 +5,27 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Facades\Cookie;
 use Carbon\Carbon;
 
 class ScreeningController extends Controller
 {
+    // Helper untuk mengambil screening_id dari session atau cookie (cadangan saat refresh/session habis)
+    private function getScreeningId()
+    {
+        $screeningId = session('screening_id');
+
+        if (!$screeningId) {
+            $screeningId = Cookie::get('screening_id');
+
+            if ($screeningId) {
+                session(['screening_id' => $screeningId]);
+            }
+        }
+
+        return $screeningId;
+    }
+
     // 1. Menampilkan halaman identitas
     public function create()
     {
@@ -49,7 +66,6 @@ class ScreeningController extends Controller
             $validated,
             $birthYear
         ) {
-
             $nextNumber = DB::table('respondents')->max('id') + 1;
 
             $respondentCode = 'R' . str_pad(
@@ -76,7 +92,9 @@ class ScreeningController extends Controller
             ]);
         });
 
+        // Simpan di session DAN cookie (berlaku 30 hari / 43200 menit)
         session(['screening_id' => $screeningId]);
+        Cookie::queue('screening_id', $screeningId, 60 * 24 * 30);
 
         return redirect()->route('screening.questions');
     }
@@ -84,7 +102,7 @@ class ScreeningController extends Controller
     // 3. Menampilkan pertanyaan dari database
     public function questions()
     {
-        $screeningId = session('screening_id');
+        $screeningId = $this->getScreeningId();
 
         if (!$screeningId) {
             return redirect()->route('screening.identity')
@@ -103,6 +121,7 @@ class ScreeningController extends Controller
 
         if (!$screening) {
             session()->forget('screening_id');
+            Cookie::queue(Cookie::forget('screening_id'));
 
             return redirect()->route('screening.identity');
         }
@@ -126,7 +145,7 @@ class ScreeningController extends Controller
     // 4. Menyimpan jawaban dan menghitung CF
     public function storeAnswers(Request $request)
     {
-        $screeningId = session('screening_id');
+        $screeningId = $this->getScreeningId();
 
         if (!$screeningId) {
             return redirect()->route('screening.identity')
@@ -139,6 +158,7 @@ class ScreeningController extends Controller
 
         if (!$screeningExists) {
             session()->forget('screening_id');
+            Cookie::queue(Cookie::forget('screening_id'));
 
             return redirect()->route('screening.identity');
         }
@@ -168,7 +188,6 @@ class ScreeningController extends Controller
             ->pluck('weight', 'indicator_id');
 
         foreach ($indicators as $indicator) {
-
             if (!$expertWeights->has($indicator->id)) {
                 return back()
                     ->withInput()
@@ -188,7 +207,6 @@ class ScreeningController extends Controller
             $expertWeights,
             $validated
         ) {
-
             // Menghapus jawaban dan hasil sebelumnya
             DB::table('screening_details')
                 ->where('screening_id', $screeningId)
@@ -201,9 +219,7 @@ class ScreeningController extends Controller
             $dimensionValues = [];
 
             foreach ($indicators as $indicator) {
-
                 $userWeight = (float) $validated['answers'][$indicator->code];
-
                 $expertWeight = (float) $expertWeights[$indicator->id];
 
                 // CF indikator = CF pakar x CF pengguna
@@ -224,13 +240,10 @@ class ScreeningController extends Controller
 
             // Menghitung kombinasi CF setiap dimensi
             foreach ($dimensionValues as $dimensionId => $values) {
-
                 $cfCombine = 0;
 
                 foreach ($values as $cf) {
-
-                    $cfCombine = $cfCombine +
-                        ($cf * (1 - $cfCombine));
+                    $cfCombine = $cfCombine + ($cf * (1 - $cfCombine));
                 }
 
                 $cfCombine = round($cfCombine, 4);
@@ -245,66 +258,76 @@ class ScreeningController extends Controller
             }
         });
 
+        // Simpan daftar screening_id milik perangkat ini ke cookie (berlaku 1 tahun)
+        $myIds = json_decode(Cookie::get('my_screening_ids', '[]'), true);
+        if (!is_array($myIds)) {
+            $myIds = [];
+        }
+        $idInt = (int) $screeningId;
+        if (!in_array($idInt, $myIds, true)) {
+            $myIds[] = $idInt;
+        }
+        Cookie::queue('my_screening_ids', json_encode(array_values($myIds)), 60 * 24 * 365);
+
         return redirect()->route('screening.result');
     }
 
     // 5. Menampilkan hasil skrining
-   
-public function result()
-{
-    $screeningId = session('screening_id');
+    public function result()
+    {
+        $screeningId = $this->getScreeningId();
 
-    if (!$screeningId) {
-        return redirect()->route('screening.identity');
+        if (!$screeningId) {
+            return redirect()->route('screening.identity');
+        }
+
+        $screening = DB::table('screenings')
+            ->join('respondents', 'screenings.respondent_id', '=', 'respondents.id')
+            ->where('screenings.id', $screeningId)
+            ->select(
+                'screenings.id as screening_id',
+                'screenings.screening_date',
+                'respondents.name',
+                'respondents.respondent_code',
+                'respondents.birth_date'
+            )
+            ->first();
+
+        if (!$screening) {
+            session()->forget('screening_id');
+            Cookie::queue(Cookie::forget('screening_id'));
+
+            return redirect()->route('screening.identity');
+        }
+
+        $results = DB::table('screening_results')
+            ->join('dimensions', 'screening_results.dimension_id', '=', 'dimensions.id')
+            ->where('screening_results.screening_id', $screeningId)
+            ->select(
+                'dimensions.id as dimension_id',
+                'dimensions.code',
+                'dimensions.name',
+                'dimensions.description',
+                'screening_results.cf_result'
+            )
+            ->orderBy('dimensions.id')
+            ->get();
+
+        if ($results->count() !== 4) {
+            return redirect()->route('screening.questions')
+                ->with('error', 'Hasil skrining belum tersedia. Silakan lengkapi pertanyaan.');
+        }
+
+        // Mengambil solusi berdasarkan masing-masing dimensi
+        $solutions = DB::table('solutions')
+            ->whereIn('dimension_id', $results->pluck('dimension_id'))
+            ->get()
+            ->keyBy('dimension_id');
+
+        return view('screening.result', compact(
+            'screening',
+            'results',
+            'solutions'
+        ));
     }
-
-    $screening = DB::table('screenings')
-        ->join('respondents', 'screenings.respondent_id', '=', 'respondents.id')
-        ->where('screenings.id', $screeningId)
-        ->select(
-            'screenings.id as screening_id',
-            'screenings.screening_date',
-            'respondents.name',
-            'respondents.respondent_code',
-            'respondents.birth_date'
-        )
-        ->first();
-
-    if (!$screening) {
-        session()->forget('screening_id');
-
-        return redirect()->route('screening.identity');
-    }
-
-    $results = DB::table('screening_results')
-        ->join('dimensions', 'screening_results.dimension_id', '=', 'dimensions.id')
-        ->where('screening_results.screening_id', $screeningId)
-        ->select(
-            'dimensions.id as dimension_id',
-            'dimensions.code',
-            'dimensions.name',
-            'dimensions.description',
-            'screening_results.cf_result'
-        )
-        ->orderBy('dimensions.id')
-        ->get();
-
-    if ($results->count() !== 4) {
-        return redirect()->route('screening.questions')
-            ->with('error', 'Hasil skrining belum tersedia. Silakan lengkapi pertanyaan.');
-    }
-
-    // Mengambil solusi berdasarkan masing-masing dimensi
-    $solutions = DB::table('solutions')
-        ->whereIn('dimension_id', $results->pluck('dimension_id'))
-        ->get()
-        ->keyBy('dimension_id');
-
-    return view('screening.result', compact(
-        'screening',
-        'results',
-        'solutions'
-    ));
-}
-
 }

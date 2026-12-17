@@ -2,8 +2,6 @@
 
 @section('title', 'Pertanyaan Skrining - BurnoutCare')
 
-{{-- Font dimuat lewat @stack('styles') di layout.
-     Semua aturan CSS halaman ini ada di public/assets/css/style.css (bagian 4 dan 4b). --}}
 @push('styles')
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -63,7 +61,7 @@
     </nav>
 
     <main class="identity-page questions-page flex-grow-1">
-    <div class="container questions-container">
+        <div class="container questions-container">
 
             {{-- JUDUL --}}
             <div class="identity-heading text-center mb-4">
@@ -76,7 +74,6 @@
 
             {{-- PROGRESS TAHAPAN --}}
             <div class="screening-progress" aria-label="Langkah skrining">
-
                 <div class="progress-step completed">
                     <div class="progress-number">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -105,7 +102,6 @@
 
             {{-- INFORMASI RESPONDEN --}}
             <div class="question-info-card">
-
                 <div class="question-info-header">
                     <div class="question-info-icon" aria-hidden="true">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -176,7 +172,6 @@
                 @endphp
 
                 @foreach ($dimensions as $dimension)
-
                     @php
                         $dimensionIndicators = $indicators->get($dimension->id, collect());
                     @endphp
@@ -201,9 +196,7 @@
                         </div>
 
                         @foreach ($dimensionIndicators as $indicator)
-
                             <div class="question-item" id="q-{{ $indicator->code }}">
-
                                 <div class="question-text">
                                     <span class="question-number">{{ sprintf('%02d', $number) }}</span>
                                     <p>{{ $indicator->name }}</p>
@@ -225,7 +218,6 @@
                                             <span>{{ $label }}</span>
                                         </label>
                                     @endforeach
-
                                 </div>
 
                                 <div class="question-error" id="err-{{ $indicator->code }}" role="alert" hidden>
@@ -234,14 +226,12 @@
                             </div>
 
                             @php $number++; @endphp
-
                         @endforeach
                     </section>
                 @endforeach
 
                 {{-- RINGKASAN DAN TOMBOL --}}
                 <div class="question-actions">
-
                     <div class="question-summary" aria-live="polite">
                         <div class="question-summary-text">
                             <strong id="answeredCount">0</strong>
@@ -293,7 +283,6 @@
 
 @endsection
 
-{{-- JavaScript halaman ini dimuat lewat @stack('scripts') di layout (setelah Bootstrap JS) --}}
 @push('scripts')
 <script>
 (function () {
@@ -326,11 +315,49 @@
     var sections = Array.prototype.slice.call(form.querySelectorAll('.dimension-question-card'));
     var countEl = document.getElementById('answeredCount');
     var barEl = document.getElementById('answeredBar');
-    var meterEl = barEl.parentNode;
+    var meterEl = barEl ? barEl.parentNode : null;
     var button = form.querySelector('.btn-next');
-    var label = button.querySelector('.btn-label');
-    var originalLabel = label.textContent;
+    var label = button ? button.querySelector('.btn-label') : null;
+    var originalLabel = label ? label.textContent : '';
     var total = items.length;
+
+    // Kunci unik localStorage per responden
+    var storageKey = 'burnoutcare_answers_{{ $screening->screening_id }}';
+
+    function loadSavedAnswers() {
+        try {
+            return JSON.parse(localStorage.getItem(storageKey) || '{}');
+        } catch (e) {
+            return {};
+        }
+    }
+
+    function saveAnswer(name, value) {
+        try {
+            var current = loadSavedAnswers();
+            current[name] = value;
+            localStorage.setItem(storageKey, JSON.stringify(current));
+        } catch (e) {}
+    }
+
+    function clearSavedAnswers() {
+        try {
+            localStorage.removeItem(storageKey);
+        } catch (e) {}
+    }
+
+    function restoreAnswers() {
+        var saved = loadSavedAnswers();
+
+        Object.keys(saved).forEach(function (name) {
+            var val = saved[name];
+            var selector = 'input[type="radio"][name="' + CSS.escape(name) + '"][value="' + CSS.escape(val) + '"]';
+            var radio = form.querySelector(selector);
+            if (radio) {
+                radio.checked = true;
+            }
+        });
+    }
 
     function isAnswered(item) {
         return !!item.querySelector('input[type="radio"]:checked');
@@ -355,9 +382,9 @@
             }
         });
 
-        countEl.textContent = done;
-        barEl.style.width = (total ? (done / total) * 100 : 0) + '%';
-        meterEl.setAttribute('aria-valuenow', done);
+        if (countEl) countEl.textContent = done;
+        if (barEl) barEl.style.width = (total ? (done / total) * 100 : 0) + '%';
+        if (meterEl) meterEl.setAttribute('aria-valuenow', done);
 
         sections.forEach(function (section) {
             var rows = section.querySelectorAll('.question-item');
@@ -367,17 +394,30 @@
                 if (isAnswered(rows[i])) sectionDone++;
             }
 
-            section.querySelector('.js-dimension-done').textContent = sectionDone;
+            var counter = section.querySelector('.js-dimension-done');
+            if (counter) counter.textContent = sectionDone;
 
-            section.querySelector('.dimension-question-count')
-                .classList.toggle(
+            var badge = section.querySelector('.dimension-question-count');
+            if (badge) {
+                badge.classList.toggle(
                     'is-complete',
                     sectionDone === rows.length && rows.length > 0
                 );
+            }
         });
     }
 
-    form.addEventListener('change', update);
+    // Simpan otomatis setiap kali user klik jawaban
+    form.addEventListener('change', function (event) {
+        var target = event.target;
+        if (target && target.type === 'radio' && target.name) {
+            saveAnswer(target.name, target.value);
+        }
+        update();
+    });
+
+    // Pulihkan jawaban terakhir lalu perbarui progress bar & hitungan
+    restoreAnswers();
     update();
 
     form.addEventListener('submit', function (event) {
@@ -401,7 +441,6 @@
             });
 
             var firstInput = firstMissing.querySelector('input[type="radio"]');
-
             if (firstInput) {
                 firstInput.focus({ preventScroll: true });
             }
@@ -409,16 +448,28 @@
             return;
         }
 
-        button.classList.add('is-loading');
-        button.setAttribute('aria-disabled', 'true');
-        label.textContent = 'Memproses…';
+        // Bersihkan localStorage hanya saat semua valid dan siap dikirim
+        clearSavedAnswers();
+
+        if (button) {
+            button.classList.add('is-loading');
+            button.setAttribute('aria-disabled', 'true');
+        }
+        if (label) {
+            label.textContent = 'Memproses…';
+        }
     });
 
     window.addEventListener('pageshow', function (event) {
         if (event.persisted) {
-            button.classList.remove('is-loading');
-            button.removeAttribute('aria-disabled');
-            label.textContent = originalLabel;
+            if (button) {
+                button.classList.remove('is-loading');
+                button.removeAttribute('aria-disabled');
+            }
+            if (label) {
+                label.textContent = originalLabel;
+            }
+            restoreAnswers();
             update();
         }
     });

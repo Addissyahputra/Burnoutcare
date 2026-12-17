@@ -6,7 +6,7 @@
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="{{ asset('css/identity.css') }}">
 
 <div class="identity-wrapper">
@@ -204,22 +204,21 @@
                         </div>
                     </div>
 
-                    {{-- INFORMASI --}}
+                    {{-- INFORMASI & PRIVASI --}}
                     <div class="identity-notice" role="note">
                         <span class="notice-icon" aria-hidden="true">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                 stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                                <circle cx="12" cy="12" r="9"></circle>
-                                <path d="M12 11v5"></path>
-                                <path d="M12 8h.01"></path>
+                                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
                             </svg>
                         </span>
                         <div>
-                            <strong>Perhatian</strong>
+                            <strong>Privasi &amp; Ketentuan</strong>
                             <p>
-                                Informasi yang diberikan akan digunakan untuk keperluan
-                                penelitian. Hasil skrining merupakan informasi awal dan
-                                bukan diagnosis klinis.
+                                Data identitas Anda dijaga kerahasiaannya dan hanya digunakan untuk
+                                keperluan skrining serta rekap penelitian secara anonim. Hasil skrining
+                                bersifat awal dan bukan diagnosis klinis.
                             </p>
                         </div>
                     </div>

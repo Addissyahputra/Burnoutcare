@@ -4,26 +4,67 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
- * Riwayat responden + rekap CF seluruh responden.
- * Memakai Query Builder (DB::table) seperti ScreeningController.
- *
- * Tabel yang dipakai: screenings, respondents, screening_results,
- * dimensions, solutions.
+ * Riwayat responden + rekap CF seluruh responden + riwayat per perangkat.
  */
 class RespondentHistoryController extends Controller
 {
-    /** Target jumlah responden penelitian. */
     private const TARGET = 30;
-
-    /** Bobot tiap dimensi pada CF total (rata-rata berbobot, w = 0,25). */
     private const WEIGHT = 0.25;
 
     /* ------------------------------------------------------------------ */
-    /*  DAFTAR RIWAYAT                                                    */
+    /*  RIWAYAT PER PERANGKAT (TANPA LOGIN)                               */
+    /* ------------------------------------------------------------------ */
+
+    public function myHistory()
+    {
+        $dimensions = $this->dimensions();
+        $myIds = $this->getMyScreeningIds();
+
+        $rows = empty($myIds)
+            ? collect()
+            : $this->rows($dimensions, $myIds)->sortByDesc('date')->values();
+
+        return view('riwayat_saya', [
+            'rows'       => $rows,
+            'dimensions' => $dimensions,
+        ]);
+    }
+
+    public function myShow(int $id)
+    {
+        $myIds = $this->getMyScreeningIds();
+
+        if (!in_array($id, $myIds, true)) {
+            return redirect()->route('history.index')
+                ->with('error', 'Riwayat skrining tersebut tidak ditemukan di perangkat ini.');
+        }
+
+        return $this->show($id);
+    }
+
+    private function getMyScreeningIds(): array
+    {
+        $ids = json_decode(Cookie::get('my_screening_ids', '[]'), true);
+        if (!is_array($ids)) {
+            $ids = [];
+        }
+
+        // Ikutkan juga screening_id terakhir di session/cookie jika sudah selesai
+        $currentId = session('screening_id') ?? Cookie::get('screening_id');
+        if ($currentId && !in_array((int) $currentId, $ids, true)) {
+            $ids[] = (int) $currentId;
+        }
+
+        return array_values(array_unique(array_map('intval', $ids)));
+    }
+
+    /* ------------------------------------------------------------------ */
+    /*  DAFTAR RIWAYAT ADMIN / PENELITI                                   */
     /* ------------------------------------------------------------------ */
 
     public function index(Request $request)
@@ -31,7 +72,7 @@ class RespondentHistoryController extends Controller
         $search     = trim((string) $request->query('q', ''));
         $dimensions = $this->dimensions();
 
-        $all  = $this->rows($dimensions);      // rekap selalu dari SEMUA responden
+        $all  = $this->rows($dimensions);
         $rows = $search === ''
             ? $all
             : $all->filter(fn ($r) => Str::contains(
@@ -95,7 +136,7 @@ class RespondentHistoryController extends Controller
     }
 
     /* ------------------------------------------------------------------ */
-    /*  EKSPOR CSV (tanpa nama & tanggal lahir)                           */
+    /*  EKSPOR CSV                                                        */
     /* ------------------------------------------------------------------ */
 
     public function export(): StreamedResponse
@@ -106,7 +147,7 @@ class RespondentHistoryController extends Controller
 
         return response()->streamDownload(function () use ($rows, $summary, $dimensions) {
             $out = fopen('php://output', 'w');
-            fwrite($out, "\xEF\xBB\xBF"); // BOM agar Excel membaca UTF-8
+            fwrite($out, "\xEF\xBB\xBF");
 
             fputcsv($out, array_merge(['No'], $dimensions->values()->all(), ['CF Total']), ';');
 
@@ -132,21 +173,22 @@ class RespondentHistoryController extends Controller
     /*  PERHITUNGAN                                                       */
     /* ------------------------------------------------------------------ */
 
-    /** dimension_id => nama dimensi, berurutan. */
     private function dimensions()
     {
         return DB::table('dimensions')->orderBy('id')->pluck('name', 'id');
     }
 
-    private function rows($dimensions)
+    private function rows($dimensions, ?array $onlyIds = null)
     {
         $resultsByScreening = DB::table('screening_results')
             ->select('screening_id', 'dimension_id', 'cf_result')
+            ->when($onlyIds !== null, fn ($q) => $q->whereIn('screening_id', $onlyIds))
             ->get()
             ->groupBy('screening_id');
 
         return DB::table('screenings')
             ->join('respondents', 'screenings.respondent_id', '=', 'respondents.id')
+            ->when($onlyIds !== null, fn ($q) => $q->whereIn('screenings.id', $onlyIds))
             ->select(
                 'screenings.id',
                 'screenings.screening_date',
@@ -165,7 +207,6 @@ class RespondentHistoryController extends Controller
                     $dims[$id] = $cf->has($id) ? $cf[$id] : null;
                 }
 
-                // CF total hanya dihitung bila semua dimensi lengkap
                 $complete = ! in_array(null, $dims, true);
                 $total = $complete
                     ? array_sum(array_map(fn ($v) => $v * self::WEIGHT, $dims))
@@ -201,10 +242,6 @@ class RespondentHistoryController extends Controller
         ];
     }
 
-    /**
-     * Ambang kategori (samakan dengan halaman hasil):
-     * Rendah 0-39%, Sedang 40-69%, Tinggi 70-100%.
-     */
     public static function category(float $cf): array
     {
         $p = round($cf * 100, 2);
@@ -219,5 +256,27 @@ class RespondentHistoryController extends Controller
     private function fmt(?float $v): string
     {
         return $v === null ? '' : number_format($v * 100, 2, ',', '');
+    }
+    public function destroyMyHistory(Request $request, $screening)
+    {
+        $ids = json_decode($request->cookie('my_screening_ids', '[]'), true);
+        if (!is_array($ids)) {
+            $ids = [];
+        }
+
+        $filtered = array_values(array_filter($ids, fn ($id) => (int) $id !== (int) $screening));
+
+        return redirect()
+            ->route('history.index')
+            ->withCookie(cookie('my_screening_ids', json_encode($filtered), 60 * 24 * 365))
+            ->with('success', 'Riwayat berhasil dihapus dari perangkat ini.');
+    }
+
+    public function clearMyHistory()
+    {
+        return redirect()
+            ->route('history.index')
+            ->withCookie(cookie()->forget('my_screening_ids'))
+            ->with('success', 'Semua riwayat di perangkat ini telah dibersihkan.');
     }
 }
